@@ -1,0 +1,179 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local AimbotEnabled = true
+local FOV_RADIUS = 211 -- Đã tăng FOV lên 211 ở đây
+local TARGET_PART = "Head"
+local CurrentTarget = nil
+
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Thickness = 1.5
+FOVCircle.Color = Color3.fromRGB(0, 255, 0)
+FOVCircle.Filled = false
+FOVCircle.Radius = FOV_RADIUS
+FOVCircle.Visible = true
+
+local function isVisible(targetPart)
+    local origin = Camera.CFrame.Position
+    local direction = targetPart.Position - origin
+    
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+    raycastParams.FilterDescendantsInstances = {LocalPlayer.Character, targetPart.Parent}
+    
+    local raycastResult = workspace:Raycast(origin, direction, raycastParams)
+    return raycastResult == nil
+end
+
+local function getClosestPlayerToCenter()
+    local closestPlayer = nil
+    local shortestDistance = math.huge
+    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local head = player.Character:FindFirstChild(TARGET_PART)
+            local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+            
+            if head and humanoid and humanoid.Health > 0 then
+                local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+                if onScreen then
+                    local targetPos2D = Vector2.new(screenPos.X, screenPos.Y)
+                    local distanceToCenter = (targetPos2D - screenCenter).Magnitude
+                    
+                    if distanceToCenter <= FOV_RADIUS and distanceToCenter < shortestDistance then
+                        if isVisible(head) then
+                            closestPlayer = player
+                            shortestDistance = distanceToCenter
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return closestPlayer
+end
+
+local function updateSystem()
+    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    FOVCircle.Position = screenCenter
+
+    if not AimbotEnabled then return end
+
+    if CurrentTarget and CurrentTarget.Character and CurrentTarget.Character:FindFirstChild(TARGET_PART) then
+        local head = CurrentTarget.Character[TARGET_PART]
+        local humanoid = CurrentTarget.Character:FindFirstChildOfClass("Humanoid")
+        
+        if humanoid and humanoid.Health > 0 then
+            local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+            local targetPos2D = Vector2.new(screenPos.X, screenPos.Y)
+            local distanceToCenter = (targetPos2D - screenCenter).Magnitude
+            
+            if not onScreen or distanceToCenter > FOV_RADIUS or not isVisible(head) then
+                CurrentTarget = nil
+            end
+        else
+            CurrentTarget = nil
+        end
+    end
+
+    if not CurrentTarget then
+        CurrentTarget = getClosestPlayerToCenter()
+    end
+
+    if CurrentTarget and CurrentTarget.Character and CurrentTarget.Character:FindFirstChild(TARGET_PART) then
+        local targetPos = CurrentTarget.Character[TARGET_PART].Position
+        Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, targetPos)
+    end
+end
+
+local function startAimbot()
+    RunService:BindToRenderStep("CameraLockSystem", Enum.RenderPriority.Camera.Value + 1, updateSystem)
+    FOVCircle.Visible = true
+end
+
+local function stopAimbot()
+    RunService:UnbindFromRenderStep("CameraLockSystem")
+    FOVCircle.Visible = false
+    CurrentTarget = nil
+end
+
+startAimbot()
+
+if PlayerGui:FindFirstChild("MobileAimbotGui") then
+    PlayerGui.MobileAimbotGui:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+local ToggleButton = Instance.new("TextButton")
+local UICorner = Instance.new("UICorner")
+
+ScreenGui.Name = "MobileAimbotGui"
+ScreenGui.Parent = PlayerGui
+ScreenGui.ResetOnSpawn = false
+
+ToggleButton.Name = "ToggleButton"
+ToggleButton.Parent = ScreenGui
+ToggleButton.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
+ToggleButton.Position = UDim2.new(0.15, 0, 0.25, 0)
+ToggleButton.Size = UDim2.new(0, 85, 0, 35)
+ToggleButton.Font = Enum.Font.SourceSansBold
+ToggleButton.Text = "AIM: ON"
+ToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleButton.TextSize = 14.0
+ToggleButton.Active = true
+
+UICorner.CornerRadius = UDim.new(0, 8)
+UICorner.Parent = ToggleButton
+
+local dragging, dragInput, dragStart, startPos
+local function updateGuiPosition(input)
+    local delta = input.Position - dragStart
+    ToggleButton.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+end
+
+ToggleButton.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = ToggleButton.Position
+        
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+ToggleButton.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        updateGuiPosition(input)
+    end
+end)
+
+ToggleButton.MouseButton1Click:Connect(function()
+    AimbotEnabled = not AimbotEnabled
+    if AimbotEnabled then
+        ToggleButton.Text = "AIM: ON"
+        ToggleButton.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
+        startAimbot()
+    else
+        ToggleButton.Text = "AIM: OFF"
+        ToggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+        stopAimbot()
+    end
+end)
